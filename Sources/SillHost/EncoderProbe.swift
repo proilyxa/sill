@@ -53,10 +53,16 @@ enum EncoderProbe {
     /// such a host on the software encoder for good (5K, 5120×2880: 50–53). The same share of the
     /// engine's own rate still tells busy from free there: a starved session got a sixth of it or
     /// less.
+    /// On Intel 5 fps: there the software encoder gives 0 to 3 at 1080p and takes every core, so a free engine beside it
+    /// tests at 7 to 45 and the bar above kept the stream on it for minutes (the VM, 2026-12-25).
     static func returnBar(streamFPS: Int, pixels: Int, enginePixelRate: Double, share: Double = 0.75) -> Double {
+        #if arch(x86_64)
+        return 5
+        #else
         let byStream = Double(min(streamFPS, 60)) * share
         let byEngine = enginePixelRate / Double(max(pixels, 1)) * share
         return min(byStream, byEngine)
+        #endif
     }
 
     /// True when a hardware session returns one 256×256 frame within `timeout`. The launch probe

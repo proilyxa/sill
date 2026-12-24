@@ -74,6 +74,21 @@ SILL_TEST_NO_ROUTER=1`, and `SILL_TEST_NO_SCREEN=1` unless its test needs a real
 127.0.0.1 alone, never the hardware encoder or the router, asking macOS for no screen recording.
 Test input goes only to such a host on this Mac, and no test runs against GitHub.
 
+## This fork: Sill for macOS in a VM
+
+Upstream is github.com/Saffsanity/sill; this fork adds what Sill needs on an Intel macOS VM with the
+Reims vGPU (docs/steps/2026-12-25-vm-intel.md says what and why). Keep those changes small and
+behind `#if arch(x86_64)` or a variable, so upstream's `main` merges cleanly.
+
+- Build it with `Scripts/build-vm.sh`, nothing else: Sill.app for x86_64, signed with the same
+  Apple Development identity each time, or the VM loses Screen Recording and Accessibility.
+- **Keep two builds, the current one and the one before; delete older ones.** They are
+  `builds/current/Sill.app` and `builds/previous/Sill.app` (not in git). The script moves current to
+  previous and deletes the old previous, only after the new build is made and checked. Put no other
+  build in `builds/`, and don't delete `previous`: it is the way back.
+- Never update Sill in the VM with its own Update Now: it installs upstream's build over this one.
+- After merging upstream: `Tests/checks/run-all.sh`, then build.
+
 ## Compatibility floor
 
 The first public builds set it for good: every later host keeps serving devices from the first

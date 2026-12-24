@@ -2714,6 +2714,8 @@ Below, "this file" means CLAUDE.md, and "Build and run below" means docs/BUILD-A
   a key: `13:down,wait:2,13:up`), `run.sh UDID point SCRIPT`;
   only a booted simulator of your own, by UDID (its README has what it showed:
   after its keys UIKit there counts a hardware keyboard for good).
+- `Scripts/build-vm.sh` — this fork's build for a macOS VM on Intel: make-app.sh for x86_64 alone
+  (`SILL_ARCHS`), into `builds/current`, with the one before kept in `builds/previous`.
 - `Scripts/harness-photos/` — the DEBUG harness photographed on the agents' shared simulators,
   never one an agent makes for itself: `Scripts/agent-simulators.sh create` makes them once ("Sill
   agents Duo", iPhone Duo on iOS 27.1, and "Sill agents iPad", iPad Pro 13-inch (M5) on iOS 27.0,

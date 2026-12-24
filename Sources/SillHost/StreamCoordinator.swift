@@ -202,7 +202,13 @@ package final class StreamCoordinator {
     private var returnSerial = 0
     /// 30 s, and 300 s at most. TEST ONLY: `SILL_TEST_RECHECK_SECONDS=N` makes them N and 10 N, so
     /// the backoff and the stuck-probe limit can be run through in a minute.
-    private static let recheckFirstInterval = TimeInterval(ProcessInfo.processInfo.environment["SILL_TEST_RECHECK_SECONDS"] ?? "") ?? 30
+    /// On Intel 3 s and 30 s: there the software encoder is a slide show (`HEVCEncoder.hangAfter`).
+    #if arch(x86_64)
+    private static let recheckDefault: TimeInterval = 3
+    #else
+    private static let recheckDefault: TimeInterval = 30
+    #endif
+    private static let recheckFirstInterval = TimeInterval(ProcessInfo.processInfo.environment["SILL_TEST_RECHECK_SECONDS"] ?? "") ?? recheckDefault
     private static let recheckMaxInterval = recheckFirstInterval * 10
     /// A hang this soon after a return doubles the interval; a return that lasted this long resets it.
     private static let returnDidNotLast: TimeInterval = 300

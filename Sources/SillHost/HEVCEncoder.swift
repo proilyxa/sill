@@ -122,7 +122,13 @@ final class HEVCEncoder {
     /// A keyframe request's second look (`keyframeCheck`) runs here for the same reason.
     private let watchdogQueue = DispatchQueue(label: "sill.encode.watchdog", qos: .utility)
     private var watchdog: DispatchSourceTimer?
+    #if arch(x86_64)
+    /// In a VM the shared engine stalls for about two seconds and comes back (2026-12-25: 1.9 s, twice in an hour), while the
+    /// software encoder there takes over a second a frame: waiting is the better half.
+    static let hangAfter: CFTimeInterval = 4
+    #else
     static let hangAfter: CFTimeInterval = 1.5
+    #endif
     /// A hardware stream session that settles in the slow state is replaced (`EncoderSlowState`).
     /// Measured alone on the engine (CLAUDE.md, "The 33 fps plateau"): the resumed motion ran at
     /// 57 fps against 34 without it. False keeps each session for the stream's life.
@@ -210,7 +216,16 @@ final class HEVCEncoder {
         set(kVTCompressionPropertyKey_ExpectedFrameRate,
             HEVCLevel.expected(fps: fps, software: software, stored: UserDefaults.standard.string(forKey: HEVCLevel.key)) as CFNumber)
         set(kVTCompressionPropertyKey_AverageBitRate, bitrate as CFNumber)
-        set(kVTCompressionPropertyKey_DataRateLimits, [bitrate / 8, 1] as CFArray)
+        var peak = bitrate
+        #if arch(x86_64)
+        // In a VM the paravirtualized encoder codes a frame again, up to four times, until it is under this limit:
+        // at the average itself that halves the frame rate of a moving picture. Leave it room, the average holds.
+        if !software {
+            let stored = UserDefaults.standard.double(forKey: "Sill.encoderPeak")
+            peak = min(Int(Double(bitrate) * (stored >= 1 ? min(stored, 10) : 3)), 800_000_000)
+        }
+        #endif
+        set(kVTCompressionPropertyKey_DataRateLimits, [peak / 8, 1] as CFArray)
         if prioritizeSpeed || software, #available(macOS 14.0, *) {
             set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue)
         }
@@ -454,6 +469,14 @@ final class HEVCEncoder {
             if forced { retryKeyframe() }
             frameReturned(id, bytes: nil, captured: nil)
         }
+        #if arch(x86_64)
+        // Apple's HEVC encoder on Intel (AppleGVAHEVCEncoder) holds the last two frames until newer ones
+        // come in, and takes no MaxFrameDelayCount (-12900). One frame goes in at a time here, so it would
+        // never come back: ask for it now. `lock` is not held, and the watchdog has a queue of its own.
+        if status == noErr, !software {
+            VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: pts)
+        }
+        #endif
     }
 
     /// The forced keyframe was dropped: ask again, a bounded number of times per request.

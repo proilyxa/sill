@@ -518,7 +518,7 @@ public enum SettingsChoices {
 public enum QualityPreset: Int, CaseIterable, Identifiable, Sendable {
     case low = 4_000_000, efficient = 8_000_000, balanced = 15_000_000, high = 25_000_000, pro = 40_000_000
     /// For the USB cable or very fast Wi-Fi (`fastLinkNote`).
-    case ultra = 80_000_000, extreme = 150_000_000
+    case ultra = 80_000_000, extreme = 150_000_000, maximum = 200_000_000
 
     public var id: Int { rawValue }
 
@@ -531,6 +531,7 @@ public enum QualityPreset: Int, CaseIterable, Identifiable, Sendable {
         case .pro: "Pro"
         case .ultra: "Ultra"
         case .extreme: "Extreme"
+        case .maximum: "Maximum"
         }
     }
 

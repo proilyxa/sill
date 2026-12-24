@@ -135,7 +135,7 @@ do {
 
 do {
     let names = QualityPreset.allCases.map { QualityPreset.name(forBitrate: $0.rawValue) }
-    check(names == ["Low", "Efficient", "Balanced", "High", "Pro", "Ultra", "Extreme"], "every preset by its name: \(names)")
+    check(names == ["Low", "Efficient", "Balanced", "High", "Pro", "Ultra", "Extreme", "Maximum"], "every preset by its name: \(names)")
     check(QualityPreset.name(forBitrate: 12_000_000) == "12 Mbps", "a hand-set bitrate reads \"12 Mbps\"")
     check(QualityPreset.name(forBitrate: 8_500_000) == "8.5 Mbps", "…and \"8.5 Mbps\"")
     check(QualityPreset.name(forBitrate: 2_000_000) == "2 Mbps", "…and \"2 Mbps\" under Low")

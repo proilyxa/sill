@@ -92,10 +92,13 @@ if [ "${SILL_CAMERA_EXTENSION:-}" = 1 ]; then camera=1; fi
 # measured 2026-10-20), and the x86_64 slice had not streamed on an Intel Mac by then. Releases from
 # 0.6.0 on and the nightlies set it (release.yml's publish job, nightly.yml's mac job; #62), and
 # release.sh names the architectures it built. Unset, the build is for this Mac's own architecture,
-# as it always was.
+# as it always was. SILL_ARCHS names the architectures of that build, both unless set: Scripts/build-vm.sh
+# builds x86_64 alone.
 if [ "${SILL_UNIVERSAL:-}" = 1 ]; then
     bin=.build/universal
-    for arch in arm64 x86_64; do
+    app_slices=(); cam_slices=()
+    for arch in ${SILL_ARCHS:-arm64 x86_64}; do
+        app_slices+=("$bin/SillMenuBar-$arch"); cam_slices+=("$bin/SillCameraExtension-$arch")
         swift build -c release --product SillMenuBar --triple "$arch-apple-macosx" --scratch-path "$bin/$arch"
         cp "$(swift build -c release --product SillMenuBar --triple "$arch-apple-macosx" --scratch-path "$bin/$arch" --show-bin-path)/SillMenuBar" "$bin/SillMenuBar-$arch"
         if [ "$camera" = 1 ]; then
@@ -103,9 +106,9 @@ if [ "${SILL_UNIVERSAL:-}" = 1 ]; then
             cp "$(swift build -c release --product SillCameraExtension --triple "$arch-apple-macosx" --scratch-path "$bin/$arch" --show-bin-path)/SillCameraExtension" "$bin/SillCameraExtension-$arch"
         fi
     done
-    lipo -create "$bin/SillMenuBar-arm64" "$bin/SillMenuBar-x86_64" -output "$bin/SillMenuBar"
+    lipo -create "${app_slices[@]}" -output "$bin/SillMenuBar"
     if [ "$camera" = 1 ]; then
-        lipo -create "$bin/SillCameraExtension-arm64" "$bin/SillCameraExtension-x86_64" -output "$bin/SillCameraExtension"
+        lipo -create "${cam_slices[@]}" -output "$bin/SillCameraExtension"
     fi
 else
     swift build -c release --product SillMenuBar

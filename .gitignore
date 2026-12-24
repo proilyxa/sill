@@ -1,4 +1,6 @@
 .build/
+# This fork's builds for the VM: the current one and the one before (Scripts/build-vm.sh).
+/builds/
 .swiftpm/
 xcuserdata/
 *.xcuserstate
