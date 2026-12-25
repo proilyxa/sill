@@ -540,8 +540,8 @@ do {
     check(during == 100, "the inputs went while the file did: \(during) of 100")
     check(most <= FileFlow.chunkBytes + FileChunk.headerBytes + StreamMessage.headerLength,
           "at an input, at most one part's message pending ahead of it: \(most)")
-    check(idle == FileFlow.homeIdle && windows == [FileFlow.shared],
-          "idle at home 512 KiB; the person using the stream narrows it to 128 KiB: \(String(describing: idle)), \(windows.sorted())")
+    check(idle == FileFlow.homeIdle && windows == [FileFlow.homeActive],
+          "idle at home 2 MiB; the person using the stream narrows it to 512 KiB: \(String(describing: idle)), \(windows.sorted())")
     let end = dev.end(60)
     if case .done? = end?.phase {} else { check(false, "done: \(String(describing: end?.phase))") }
     check(waitFor(5) { mac.count(.input) == 100 }, "every input arrived: \(mac.count(.input))")

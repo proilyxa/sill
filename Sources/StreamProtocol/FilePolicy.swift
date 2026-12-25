@@ -287,10 +287,12 @@ public enum FileNames {
 public enum FileFlow {
     /// The most a sender puts in one part.
     public static let chunkBytes = 64 * 1024
-    /// At home while the person does nothing: about 100 MB/s at 5 ms round trips.
-    public static let homeIdle = 512 * 1024
-    /// At home while the person uses the stream, or away while they do nothing.
-    public static let shared = 128 * 1024
+    /// At home while the person does nothing. Over Wi-Fi that carries 80 MB/s, 512 KiB moved 54 and this 88.
+    public static let homeIdle = 2 * 1024 * 1024
+    /// At home while the person uses the stream: 45 to 55 MB/s there, for 3 to 4 ms more of round trip.
+    public static let homeActive = 512 * 1024
+    /// Away while they do nothing.
+    public static let awayIdle = 128 * 1024
     /// Away while the person uses the stream, or while the link is behind or stalled: 6.5 Mbit/s at 80 ms.
     public static let tight = 64 * 1024
     /// Input from this device this recently counts as the person using the stream.
@@ -300,8 +302,8 @@ public enum FileFlow {
 
     public static func window(away: Bool, active: Bool, linkBehind: Bool) -> Int {
         if linkBehind || (away && active) { return tight }
-        if away || active { return shared }
-        return homeIdle
+        if away { return awayIdle }
+        return active ? homeActive : homeIdle
     }
 
     /// Whether the person used the stream within `activeFor` of `now` (`lastInput`: their last input).

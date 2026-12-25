@@ -328,8 +328,8 @@ check(nameBroken == nil, "20,000 random names: one component, ≤ 200 bytes, nev
 // MARK: - The window
 
 eq(F.chunkBytes, 64 * 1024, "64 KiB a part")
-eq(F.window(away: false, active: false, linkBehind: false), 512 * 1024, "home, idle: 512 KiB")
-eq(F.window(away: false, active: true, linkBehind: false), 128 * 1024, "home, active: 128 KiB")
+eq(F.window(away: false, active: false, linkBehind: false), 2 * 1024 * 1024, "home, idle: 2 MiB")
+eq(F.window(away: false, active: true, linkBehind: false), 512 * 1024, "home, active: 512 KiB")
 eq(F.window(away: true, active: false, linkBehind: false), 128 * 1024, "away, idle: 128 KiB")
 eq(F.window(away: true, active: true, linkBehind: false), 64 * 1024, "away, active: 64 KiB")
 for away in [false, true] { for active in [false, true] {

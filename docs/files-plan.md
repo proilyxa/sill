@@ -98,9 +98,9 @@ types (likely not; the Files app's does); the wording of Apple's disk-space reas
 - **Device.** `DeviceFiles` on a queue of its own: files read and written in 64 KiB pieces, never whole, hashed
   as they go. The pickers, the drop on the picture (on InputOverlay's own mapping), the share sheet, the chip,
   the rows; Photos with add-only access.
-- **The window.** A sender keeps at most a window of bytes beyond the receiver's last acknowledgement: 512 KiB at
-  home while the person is idle, 128 KiB while they use the stream or away, 64 KiB away and active or while the
-  link is behind. A tap waits behind at most that much; the picture never waits behind a file's backlog.
+- **The window.** A sender keeps at most a window of bytes beyond the receiver's last acknowledgement: 2 MiB at
+  home while the person is idle, 512 KiB while they use the stream, 128 KiB away, 64 KiB away and active or while
+  the link is behind (this fork: at home upstream has 512 and 128 KiB). A tap waits behind at most that much; the picture never waits behind a file's backlog.
 - **No resume.** A session's own moves wait while a transfer runs; a lost connection ends it, and both ends
   delete what was partial.
 
@@ -226,15 +226,15 @@ cleaned name's extension conforming to `public.image` or `public.movie`; the sen
 ### 6.3 `FileFlow`: the window, the picture and the person first
 
 - `chunkBytes` 64 KiB.
-- `window(away:active:linkBehind:)`: home and idle 512 KiB; home and active 128 KiB; away and idle 128 KiB; away
-  and active, or the link behind or stalled, 64 KiB. "Active": input from this device in the last second. At 5 ms
-  round trips the home window carries about 100 MB/s; away at 80 ms, 64 KiB still carries 6.5 Mbit/s.
+- `window(away:active:linkBehind:)`: home and idle 2 MiB; home and active 512 KiB; away and idle 128 KiB; away
+  and active, or the link behind or stalled, 64 KiB. "Active": input from this device in the last second. Measured
+  over Wi-Fi to the VM (up, down): 128 KiB 17 and 18 MB/s, 512 KiB 48 and 54, 2 MiB 64 and 88; away at 80 ms, 64 KiB still carries 6.5 Mbit/s.
 - The sender sends while `sent − acked + chunk ≤ window`; nothing waits in memory beyond the part being sent.
 - **The Mac's sends** also wait (`hostMaySend`) until the connection has taken all but `idleBytes` (64 KiB) of what
   it holds (`Client.pendingBytes`), and while the device waits for a keyframe or one is still crossing to it
   (`needsKeyframe`, `keyframesInFlight`): a frame never queues behind more than one part of a file in Sill's own
   queue, and a keyframe never waits for one.
-- What a tap waits for behind an upload: at most a window at the uplink's rate (128 KiB at 100 Mbit/s: 10 ms; 64 KiB
+- What a tap waits for behind an upload: at most a window at the uplink's rate (512 KiB at 400 Mbit/s: 10 ms, at 100 Mbit/s: 42 ms; 64 KiB
   at 5 Mbit/s: 105 ms). Gate H8 holds the numbers.
 
 ### 6.4 `FileTransferState`: both ends

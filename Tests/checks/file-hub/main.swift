@@ -322,33 +322,33 @@ do {
 }
 
 do {
-    // The window: the person using the stream at home (128 KiB), away and using it (64 KiB); acks move it.
+    // The window: the person using the stream at home (512 KiB), away and using it (64 KiB); acks move it.
     let rig = Rig("window")
     let ipad = connection()
     rig.context(takers: [ipad], peers: [ipad: ("iPad", true)])
-    let two = makeFile(src, "two-mb.bin", Data(count: 2_000_000))
+    let big = makeFile(src, "four-mb.bin", Data(count: 4_000_000))
     rig.input.at = ProcessInfo.processInfo.systemUptime + 3_600          // using it, for the check's whole run
-    rig.hub.send([two], to: ipad); rig.flush()
+    rig.hub.send([big], to: ipad); rig.flush()
     let t = rig.last(.offer)!.transfer!
     rig.offer(.accepted(transfer: t), from: ipad)
     drain(rig, ipad)
-    check(rig.parts.all.count == 2, "the person using the stream: 128 KiB unacknowledged at most (\(rig.parts.all.count) parts)")
+    check(rig.parts.all.count == 8, "the person using the stream: 512 KiB unacknowledged at most (\(rig.parts.all.count) parts)")
     let id = rig.last(.offer)!.files![0].id
     rig.offer(.ack(transfer: t, file: id, offset: 65_536), from: ipad)
     drain(rig, ipad)
-    check(rig.parts.all.count == 3, "an ack: one more part (\(rig.parts.all.count))")
+    check(rig.parts.all.count == 9, "an ack: one more part (\(rig.parts.all.count))")
     rig.input.at = nil
     rig.offer(.ack(transfer: t, file: id, offset: 131_072), from: ipad)
     drain(rig, ipad)
-    check(rig.parts.all.count == 10, "idle at home: 512 KiB unacknowledged (\(rig.parts.all.count) parts)")
+    check(rig.parts.all.count == 34, "idle at home: 2 MiB unacknowledged (\(rig.parts.all.count) parts)")
     rig.offer(.cancel(transfer: t, reason: .cancelled), from: ipad)
     drain(rig, ipad)
-    check(rig.parts.all.count == 10, "the device's cancel: nothing more")
+    check(rig.parts.all.count == 34, "the device's cancel: nothing more")
     let away = Rig("away")
     let phone = connection()
     away.context(takers: [phone], away: true, peers: [phone: ("iPhone", true)])
     away.input.at = ProcessInfo.processInfo.systemUptime + 3_600
-    away.hub.send([two], to: phone); away.flush()
+    away.hub.send([big], to: phone); away.flush()
     away.offer(.accepted(transfer: away.last(.offer)!.transfer!), from: phone)
     drain(away, phone)
     check(away.parts.all.count == 1, "away and in use: 64 KiB (\(away.parts.all.count) part)")
