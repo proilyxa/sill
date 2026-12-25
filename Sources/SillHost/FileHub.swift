@@ -48,6 +48,9 @@ final class FileHub: @unchecked Sendable {
         /// Sync the Sill Folder with Devices (docs/files-sync-plan.md), on a host with an identity, or a test host's
         /// SILL_TEST_SYNC_DIR.
         var sync = false
+        /// Copied files cross with the clipboard (this fork: `WindowList.fileClipboard`), and where a device's are kept.
+        var clipboard = false
+        var clipFolder = FileHub.clipFolder
         /// The Sill Folder, its index and where removed files go (FolderSync.Places).
         var syncPlaces = FolderSync.Places.standard
     }
@@ -57,6 +60,8 @@ final class FileHub: @unchecked Sendable {
         var paired: Bool
         /// Its hello said `files` 1 or more (Hello.files): the Mac may offer it files.
         var takesFiles = false
+        /// Its hello said `fileClipboard` 1: it is told of files copied on the Mac.
+        var takesCopied = false
         /// Through the remote door.
         var away = false
         /// The Mac's judgement of its link: behind or stalled (LinkJudge).
@@ -69,6 +74,20 @@ final class FileHub: @unchecked Sendable {
         var key: String?
     }
 
+    /// What the device wants done with its files once all are kept, before its `done`.
+    enum Wish: Equatable, Sendable {
+        /// They become the Mac's clipboard.
+        case clipboard
+        /// Dropped where the device's person let go, in fractions of the picture (FileDrop).
+        case drop(FileTransfer.Point)
+    }
+
+    /// Where files for the clipboard are kept: Sill's caches, one folder a transfer (`clipStore`).
+    static var clipFolder: URL {
+        (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory)
+            .appendingPathComponent("me.saffer.sill.mac/Clipboard", isDirectory: true)
+    }
+
     /// One transfer on its way from a device.
     private final class Incoming {
         var receiver: FileReceiver
@@ -79,6 +98,7 @@ final class FileHub: @unchecked Sendable {
         var staging: FileStore.Staging?
         /// The whole percent Sill's menu was last told (`publish`).
         var shown = -1
+        var wish: Wish?
         /// A Sill Folder transfer: each file's move (where it goes and what it may replace), by its id.
         var sync: [UInt32: SyncMove]?
 
@@ -160,6 +180,11 @@ final class FileHub: @unchecked Sendable {
     var onPickClosed: ((ObjectIdentifier, UInt32) -> Void)?
     /// How many transfers run now, either way, at each change. On `sill.files`.
     var onRunning: ((Int) -> Void)?
+    /// A device's files are all kept and it wants them on the clipboard or dropped: done by the main actor, which answers
+    /// with the app that took a drop, or why it did not happen. The device's `done` goes then. On `sill.files`.
+    var onKept: ((ObjectIdentifier, Wish, [URL], @escaping @Sendable (_ into: String?, _ refused: String?) -> Void) -> Void)?
+    /// The files last copied on the Mac, as each device was told of them.
+    private var copies: [ObjectIdentifier: (transfer: UInt32, urls: [URL])] = [:]
     /// Each transfer as Sill's menu shows it (FilesMenu.Transfer), by its session, at each change: offered, accepted,
     /// a whole percent more, done, stopped, or the Mac's files not offered and why. On `sill.files`.
     var onTransfer: ((ObjectIdentifier, FilesMenu.Transfer) -> Void)?
@@ -217,6 +242,7 @@ final class FileHub: @unchecked Sendable {
                 else if new.peers[p.id]?.paired != true { closePick(.notPaired, tellPeer: true) }
             }
             for id in arrivals.keys where new.peers[id] == nil { arrivals[id] = nil }
+            for id in copies.keys where new.peers[id]?.paired != true || !new.clipboard { copies[id] = nil }
             for id in pickClosed.keys where new.peers[id] == nil { pickClosed[id] = nil }
         }
     }
@@ -307,6 +333,51 @@ final class FileHub: @unchecked Sendable {
         }
     }
 
+    /// Files were copied on the Mac: `connections`' devices are told their names and sizes; no byte goes until one asks.
+    func copied(_ urls: [URL], to connections: [NWConnection]) {
+        queue.async { [self] in
+            guard context.clipboard, !lockedNow, !urls.isEmpty, urls.count <= FilePolicy.maxFiles else { return }
+            let files = urls.enumerated().map { n, url in
+                FileTransfer.File(id: UInt32(n), name: FileNames.clean(url.lastPathComponent),
+                                  size: (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map { UInt64(max(0, $0)) } ?? 0,
+                                  type: FileItems.kind(url) == .file ? nil : "public.folder")
+            }
+            for c in connections {
+                let id = ObjectIdentifier(c)
+                guard let peer = context.peers[id], peer.paired, peer.takesCopied else { continue }
+                let transfer = UInt32.random(in: 1 ... .max)
+                copies[id] = (transfer, urls)
+                sendMessage(.copied(transfer: transfer, files: files), c)
+                if testLog { print("Test files: told \(name(id)) of \(urls.count) copied files") }
+            }
+        }
+    }
+
+    /// A device asks for the files of the copy it was told of.
+    private func takeCopied(_ t: FileTransfer, from c: NWConnection, arrived: LockPolicy.Reading, now: Double) {
+        let id = ObjectIdentifier(c)
+        guard let transfer = t.transfer else { Stats.shared.bump("file.undecodable"); return }
+        let rate = FilePolicy.admits(arrivals: arrivals[id] ?? [], now: now)
+        arrivals[id] = rate.kept
+        var why: FileReason?
+        if !context.clipboard { why = .off } else if refusedLocked(arrived, cancels: false) { why = .locked } else if !rate.taken { why = .rate }
+        guard why == nil, let copy = copies[id], copy.transfer == transfer else {
+            sendMessage(.cancel(transfer: transfer, reason: why ?? .cantRead), c)
+            return
+        }
+        prepare(copy.urls, to: c, pick: transfer, folders: true)
+    }
+
+    /// Where a device's files for the clipboard go: a folder of their own. What earlier ones left goes, but for the newest,
+    /// which an app may still be pasting from.
+    private func clipStore() -> FileStore {
+        let fm = FileManager.default, key = URLResourceKey.creationDateKey
+        let made = { (url: URL) in (try? url.resourceValues(forKeys: [key]))?.creationDate ?? .distantPast }
+        let old = ((try? fm.contentsOfDirectory(at: context.clipFolder, includingPropertiesForKeys: [key])) ?? []).sorted { made($0) > made($1) }
+        for url in old.dropFirst() { try? fm.removeItem(at: url) }
+        return FileStore(destination: context.clipFolder.appendingPathComponent(UUID().uuidString, isDirectory: true))
+    }
+
     // MARK: From the network queue
 
     /// Kind 34 or 49 from `connection`, with the lock's reading as it arrived. `done` is called once it is
@@ -376,7 +447,9 @@ final class FileHub: @unchecked Sendable {
                 pick(t, from: c, arrived: arrived, now: now)
             case .syncList?:
                 takeListing(t, from: c, arrived: arrived, now: now)
-            case .syncPlan?, .syncAsk?, .picking?:
+            case .takeCopied?:
+                takeCopied(t, from: c, arrived: arrived, now: now)
+            case .syncPlan?, .syncAsk?, .picking?, .copied?:
                 break   // the Mac's own words to a device
             case nil:
                 if testLog { print("Test files: an op this build does not know from \(name(id)) ignored") }
@@ -441,18 +514,21 @@ final class FileHub: @unchecked Sendable {
                                     rateAdmits: rate.taken, runningFromDevice: incoming[id] == nil ? 0 : 1,
                                     runningOnMac: incoming.count, freeSpace: { [self] in testFree ?? store.freeSpace() })
         if let why { refuse(transfer, why, to: c); return }
+        let clip = t.clipboard == true && context.clipboard
+        let kept = clip ? clipStore() : store
         // What a crash or a quit left half written goes before the first transfer into this folder.
-        if cleaned.insert(store.destination).inserted {
-            let gone = store.cleanLeftovers()
+        if !clip, cleaned.insert(kept.destination).inserted {
+            let gone = kept.cleanLeftovers()
             if gone > 0 { print("Files: deleted \(gone == 1 ? "1 partial file" : "\(gone) partial files") a transfer left before.") }
         }
-        do { try store.prepare() } catch {
+        do { try kept.prepare() } catch {
             print("Files: could not make the folder for files from devices (\((error as? FileStore.Failure).map { "\($0)" } ?? "\(error)")).")
             refuse(transfer, (error as? FileStore.Failure)?.reason ?? .cantSave, to: c)
             return
         }
-        let i = Incoming(receiver: FileReceiver(offer: o, place: context.place, now: now), connection: c, store: store,
+        let i = Incoming(receiver: FileReceiver(offer: o, place: clip ? "the clipboard" : context.place, now: now), connection: c, store: kept,
                          device: name(id), started: now)
+        i.wish = clip ? .clipboard : o.drop.map(Wish.drop)
         incoming[id] = i
         print(FilesCopy.offeredLine(files: o.files.count, bytes: o.total, device: i.device))
         if testLog { print("Test files: accepted transfer \(transfer) from \(i.device): \(o.files.count) files, \(o.total) bytes") }
@@ -473,7 +549,17 @@ final class FileHub: @unchecked Sendable {
         for a in actions {
             switch a {
             case .send(let t):
-                sendMessage(t, i.connection)
+                guard t.knownOp == .done, let wish = i.wish, let onKept else { sendMessage(t, i.connection); continue }
+                // The clipboard or the drop first: the device's ⌘V may follow its `done` at once.
+                let c = i.connection
+                onKept(id, wish, i.receiver.keptNames.map { i.store.destination.appendingPathComponent($0) }) { [self] into, refused in
+                    queue.async { [self] in
+                        var done = t
+                        done.droppedInto = into
+                        done.dropRefused = refused
+                        sendMessage(done, c)
+                    }
+                }
             case .open(let file):
                 do { i.staging = try i.store.open(transfer: i.receiver.transfer, file: file) }
                 catch { fail(i, id: id, error, now: now); return }
@@ -533,7 +619,8 @@ final class FileHub: @unchecked Sendable {
 
     /// The destination as the log names it: "Downloads/Sill" for the default, else the folder's own name.
     private func logFolder(_ s: FileStore) -> String {
-        s.destination == FileStore.defaultDestination.standardizedFileURL ? "Downloads/Sill" : s.destination.lastPathComponent
+        if s.destination.deletingLastPathComponent().standardizedFileURL == context.clipFolder.standardizedFileURL { return "the clipboard" }
+        return s.destination == FileStore.defaultDestination.standardizedFileURL ? "Downloads/Sill" : s.destination.lastPathComponent
     }
 
     private func fail(_ i: Incoming, id: ObjectIdentifier, _ error: Error, now: Double) {
@@ -684,8 +771,9 @@ final class FileHub: @unchecked Sendable {
     /// The Mac's items as they go (FilesMenu.sends): with a document saved as a package among them, each such
     /// package is zipped first, off this queue (`FileItems.zip`), and the offer follows with the .zip files, which go
     /// when the transfer ends; otherwise the offer at once (whose rules refuse an app, a folder or anything else).
-    private func prepare(_ urls: [URL], to c: NWConnection, pick transfer: UInt32?) {
-        let kinds = urls.map(FileItems.kind)
+    /// `folders`: a folder goes as a package does (copied files, this fork).
+    private func prepare(_ urls: [URL], to c: NWConnection, pick transfer: UInt32?, folders: Bool = false) {
+        let kinds = urls.map(FileItems.kind).map { folders && ($0 == .folder || $0 == .app) ? .package : $0 }
         let peer = context.peers[ObjectIdentifier(c)]
         let allowed = FilePolicy.macOffers(helloFiles: (peer?.takesFiles ?? false) ? FilePolicy.deviceTakes : nil, paired: peer?.paired == true,
                                            locked: lockedNow, shareFiles: context.share,

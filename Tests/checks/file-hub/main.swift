@@ -734,5 +734,74 @@ do {
     check(!r.box.all.dropFirst(before).contains { $0.1 == ObjectIdentifier(other) && $0.0.steps != nil }, "a device unpaired while its listing waits: no plan")
 }
 
+// MARK: - Copied files, both ways (this fork)
+
+do {
+    let r = Rig("clip")
+    let mac = connection(), old = connection()
+    let clips = scratch.appendingPathComponent("clips", isDirectory: true)
+    var ctx = FileHub.Context()
+    ctx.share = true; ctx.gives = true; ctx.folder = r.folder; ctx.place = "Downloads › Sill"; ctx.clipboard = true; ctx.clipFolder = clips
+    ctx.peers[ObjectIdentifier(mac)] = .init(name: "Mac", paired: true, takesFiles: true, takesCopied: true, away: false)
+    ctx.peers[ObjectIdentifier(old)] = .init(name: "iPad", paired: true, takesFiles: true, away: false)
+    r.hub.update(ctx)
+    final class Kept: @unchecked Sendable { var wish: FileHub.Wish?; var urls: [URL] = []; var done: ((String?, String?) -> Void)? }
+    let kept = Kept()
+    r.hub.onKept = { _, wish, urls, done in kept.wish = wish; kept.urls = urls; kept.done = done }
+    func give(_ transfer: UInt32, _ name: String, _ data: Data, _ change: (inout FileTransfer) -> Void) {
+        var o = FileTransfer.offer(transfer: transfer, files: [.init(id: 0, name: name, size: UInt64(data.count))])
+        change(&o)
+        r.offer(o, from: mac)
+        r.part(0, total: UInt64(data.count), offset: 0, data, from: mac)
+        r.offer(.end(transfer: transfer, file: 0, sha256: sha(data)), from: mac)
+        r.flush()
+    }
+    let words = Data("copied there".utf8)
+    give(1, "a.txt", words) { $0.clipboard = true }
+    check(kept.wish == .clipboard && kept.urls.count == 1 && (try? Data(contentsOf: kept.urls[0])) == words, "kept whole for the clipboard: \(kept.urls.count)")
+    check(kept.urls.first?.path.hasPrefix(clips.path) == true && listing(r.folder).isEmpty, "in the clipboard's folder, nothing in Downloads")
+    check(r.last(.done) == nil, "no done before the clipboard has them")
+    kept.done?(nil, nil)
+    check(r.last(.done).map { $0.kept == ["a.txt"] && $0.dropRefused == nil } == true, "done once it has")
+    let first = kept.urls[0]
+    usleep(20_000); give(2, "b.txt", words) { $0.clipboard = true }
+    check(fm.fileExists(atPath: first.path), "the copy before it stays: an app may still paste it")
+    usleep(1_100_000); give(3, "c.txt", words) { $0.clipboard = true }
+    check(!fm.fileExists(atPath: first.path) && kept.urls.first.map { fm.fileExists(atPath: $0.path) } == true, "the one before that goes")
+    usleep(1_100_000)
+    give(4, "d.txt", words) { $0.drop = .init(x: 0.25, y: 0.5) }
+    check(kept.wish == .drop(.init(x: 0.25, y: 0.5)) && listing(r.folder) == ["d.txt"], "a drop is kept in Downloads first")
+    kept.done?("Finder", nil)
+    check(r.last(.done)?.droppedInto == "Finder", "and says what took it")
+
+    // Copied on the Mac: told by name and size, sent only when asked.
+    let source = scratch.appendingPathComponent("copied.bin")
+    try! big.write(to: source)
+    r.hub.copied([source], to: [mac, old]); r.flush()
+    let told = r.box.all.filter { $0.0.knownOp == .copied }
+    check(told.count == 1 && told[0].1 == ObjectIdentifier(mac) && told[0].0.files?.first?.size == UInt64(big.count) && told[0].0.files?.first?.type == nil,
+          "only the device that takes copies is told")
+    check(r.last(.offer) == nil, "nothing goes until it asks")
+    r.offer(.takeCopied(transfer: 999), from: mac)
+    check(r.last(.cancel).map { $0.transfer == 999 && $0.reason == "cantRead" } == true, "a copy it was not told of: cancelled")
+    usleep(1_100_000)
+    r.offer(.takeCopied(transfer: told[0].0.transfer!), from: mac)
+    check(r.last(.offer).map { $0.asked == true && $0.transfer == told[0].0.transfer && $0.files?.count == 1 } == true, "asked: offered under its number")
+    r.offer(.cancel(transfer: told[0].0.transfer!, reason: .cancelled), from: mac)
+    // A folder is named as one: its size is not known until it is a .zip.
+    let folder = scratch.appendingPathComponent("copied folder", isDirectory: true)
+    try! fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    r.hub.copied([folder], to: [mac]); r.flush()
+    check(r.last(.copied)?.files?.first?.type == "public.folder", "a folder says so")
+    // The clipboard off: neither way, and what was told is forgotten.
+    let last = r.last(.copied)!.transfer!
+    ctx.clipboard = false
+    r.hub.update(ctx); usleep(1_100_000)
+    r.offer(.takeCopied(transfer: last), from: mac)
+    check(r.last(.cancel).map { $0.transfer == last && $0.reason == "off" } == true, "clipboard off: refused")
+    give(5, "e.txt", words) { $0.clipboard = true }
+    check(listing(r.folder) == ["d.txt", "e.txt"], "clipboard off: saved as any other")
+}
+
 print("file-hub: \(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

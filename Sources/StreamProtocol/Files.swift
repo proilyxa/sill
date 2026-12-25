@@ -73,6 +73,12 @@ public enum FileOp: String, CaseIterable, Sendable {
     case syncPlan
     /// Mac → device: its folder changed, or a round ended: list again. Same rule as `syncPlan`.
     case syncAsk
+    /// Mac → device (this fork, docs/steps/2026-12-25-file-paste.md): files were copied on the Mac (`files`, by name and
+    /// size; `transfer` names this copy); only to a device whose hello said `fileClipboard` 1 and that shares the clipboard.
+    case copied
+    /// Device → Mac: the files of the copy `transfer` names, to paste there. The Mac answers with its offer (`asked`), as
+    /// for a pick, or a `cancel` that says why.
+    case takeCopied
 }
 
 /// Why a transfer is refused or stopped (`FileTransfer.reason`). On the wire a String: a reason a build
@@ -130,6 +136,10 @@ public struct FileTransfer: Codable, Hashable, Sendable {
     public var transfer: UInt32?
     public var files: [File]?
     public var drop: Point?
+    /// Device → Mac, an offer: once kept, these become the Mac's clipboard (copied files), before `done`, so the ⌘V the
+    /// device sends next pastes them. Kept in Sill's caches, never in Downloads. Only to a host whose list says
+    /// `fileClipboard` 1; a host before it saves them as any other.
+    public var clipboard: Bool?
     /// Mac → device: these answer the device's own pick, so it takes them without asking.
     public var asked: Bool?
     /// `picking`: the Open panel is in the picture the device shows. False or nil: on the Mac's own screen alone.
@@ -246,6 +256,13 @@ public struct FileTransfer: Codable, Hashable, Sendable {
     }
     public static func pick(transfer: UInt32) -> FileTransfer {
         FileTransfer(op: FileOp.pick.rawValue, transfer: transfer)
+    }
+    /// Files copied on the Mac: which copy, and each file's name and size (a folder's size 0: it goes as a .zip).
+    public static func copied(transfer: UInt32, files: [File]) -> FileTransfer {
+        FileTransfer(op: FileOp.copied.rawValue, transfer: transfer, files: files)
+    }
+    public static func takeCopied(transfer: UInt32) -> FileTransfer {
+        FileTransfer(op: FileOp.takeCopied.rawValue, transfer: transfer)
     }
     public static func picking(transfer: UInt32, inPicture: Bool) -> FileTransfer {
         var t = FileTransfer(op: FileOp.picking.rawValue, transfer: transfer)

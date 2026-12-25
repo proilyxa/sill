@@ -14,6 +14,9 @@ public enum FilePolicy {
     public static let gives = 2
     /// `Hello.files` from a device that takes files from the Mac.
     public static let deviceTakes = 1
+    /// `WindowList.fileClipboard` and `Hello.fileClipboard`: copied files cross with the clipboard, both ways
+    /// (`FileTransfer.clipboard`, `FileOp.copied`, `FileOp.takeCopied`).
+    public static let fileClipboard = 1
     /// The most files one transfer carries. Folders are not offered in this version.
     public static let maxFiles = 500
     /// The most bytes one transfer carries (100 GB, as Finder counts them).

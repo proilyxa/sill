@@ -78,8 +78,9 @@ eq(json(FileTransfer.pick(transfer: 5)), #"{"op":"pick","transfer":5}"#, "a pick
 eq(json(FileTransfer.picking(transfer: 5, inPicture: true)), #"{"inPicture":true,"op":"picking","transfer":5}"#, "the pick's panel, in the picture")
 eq(json(FileTransfer.picking(transfer: 5, inPicture: false)), #"{"inPicture":false,"op":"picking","transfer":5}"#, "the pick's panel, on the Mac alone")
 check(!json(FileTransfer.pick(transfer: 5)).contains("inPicture"), "inPicture nowhere else")
-eq(FileOp.allCases.map(\.rawValue), ["offer", "answer", "ack", "end", "done", "cancel", "pick", "picking", "syncList", "syncPlan", "syncAsk"],
-   "the eight ops and the Sill Folder's three (Tests/checks/folder-sync)")
+eq(FileOp.allCases.map(\.rawValue), ["offer", "answer", "ack", "end", "done", "cancel", "pick", "picking", "syncList", "syncPlan", "syncAsk",
+                                     "copied", "takeCopied"],
+   "the eight ops, the Sill Folder's three (Tests/checks/folder-sync) and the clipboard's two")
 eq(FileReason.allCases.map(\.rawValue), ["off", "notPaired", "locked", "busy", "tooMany", "tooBig", "noRoom", "rate", "declined",
                                          "noAnswer", "stalled", "damaged", "lost", "cantSave", "cantRead", "nothingChosen", "background",
                                          "cancelled", "dark", "tookTooLong"],

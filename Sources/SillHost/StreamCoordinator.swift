@@ -749,6 +749,9 @@ package final class StreamCoordinator {
     private var filesContext: FileHub.Context?
     /// The devices whose hello says they take files from the Mac (Hello.files; docs/files-plan.md §5.1).
     private var filesTakers = Set<ObjectIdentifier>()
+    /// The devices whose hello takes word of copied files (this fork: `Hello.fileClipboard`).
+    private var copyTakers = Set<ObjectIdentifier>()
+    private let fileDrop = FileDrop()
     /// The devices whose hello says they take the Sill Folder's messages (Hello.sync; docs/files-sync-plan.md §5).
     private var syncTakers = Set<ObjectIdentifier>()
     /// Those whose hello says they take folders inside it too (Hello.sync 2, SyncPolicy.folders).
@@ -1234,6 +1237,7 @@ package final class StreamCoordinator {
                 self.cameraStates[id] = nil
                 self.files.stop(connection: id, .lost, tellPeer: false)     // its partial files deleted
                 self.filesTakers.remove(id)
+                self.copyTakers.remove(id)
                 self.desktopPickers.remove(id)
                 self.virtualStarters.remove(id)
                 self.syncTakers.remove(id)
@@ -1398,6 +1402,27 @@ package final class StreamCoordinator {
         files.onTransfer = { [weak self] id, transfer in
             Task { @MainActor in self?.fileTransferChanged(id, transfer) }
         }
+        // Files copied here go to the devices that ask for them; a device's become this Mac's clipboard, or are dropped.
+        clipboard.onFiles = { [weak self] urls, connections in
+            guard let self, self.filesIdentity, self.target.shareFiles else { return [] }
+            let to = connections.filter { self.copyTakers.contains(ObjectIdentifier($0)) && self.sessionPaired(ObjectIdentifier($0)) }
+            if !to.isEmpty { self.files.copied(urls, to: to) }
+            return Set(to.map { ObjectIdentifier($0) })
+        }
+        files.onKept = { [weak self] _, wish, urls, done in
+            Task { @MainActor in
+                guard let self else { done(nil, nil); return }
+                switch wish {
+                case .clipboard:
+                    done(nil, self.clipboard.setFiles(urls) ? nil : "clipboard")
+                case .drop(let point):
+                    switch await self.dropFiles(urls, at: point) {
+                    case .into(let app): done(app, nil)
+                    case .refused(let why): done(nil, why.rawValue)
+                    }
+                }
+            }
+        }
         // A device's offer is a person at it: the display wakes as for a tap (DisplayWake).
         files.onOffer = { [weak self] id in
             Task { @MainActor in
@@ -1490,7 +1515,11 @@ package final class StreamCoordinator {
             }
             // Files from the Mac go only to a device whose hello takes them (FileHub, docs/files-plan.md §5.1).
             if (hello.files ?? 0) >= FilePolicy.deviceTakes {
-                Task { @MainActor in self?.filesHello(id) }
+                let copies = (hello.fileClipboard ?? 0) >= FilePolicy.fileClipboard
+                Task { @MainActor in
+                    if copies { self?.copyTakers.insert(id) }
+                    self?.filesHello(id)
+                }
             }
             // Its app icon, for Sill.app's menu bar (issue #495).
             let icon = hello.appIcon
@@ -1923,7 +1952,7 @@ package final class StreamCoordinator {
         if !appKitLoop { new.virtualDisplay = false }
         // Share clipboard with devices, at once rather than between pipelines: off must stop what goes
         // out now, not after a restart. The lists say `clipboard` again (or no longer).
-        if clipboard.setEnabled(new.shareClipboard) { broadcastList() }
+        if clipboard.setEnabled(new.shareClipboard) { broadcastList(); pushFilesContext() }
         // Use iPhone and iPad cameras, at once too (CameraReceiver: the lists and kind 16 follow its word).
         camera?.setSwitch(new.deviceCamera)
         // Include images, the same way: the lists say 2 or 1 (ClipboardPolicy.hostGeneration).
@@ -8561,6 +8590,8 @@ package final class StreamCoordinator {
         // off console either (LockPolicy.list).
         // 2 where the host also gives files to a device that asks (filesGives).
         if filesIdentity { list.files = target.shareFiles ? (filesGives ? FilePolicy.gives : FilePolicy.takes) : 0 }
+        // Copied files cross with the clipboard (this fork) while both switches are on.
+        if filesIdentity, target.shareFiles, clipboard.enabled { list.fileClipboard = FilePolicy.fileClipboard }
         // The Sill Folder (docs/files-sync-plan.md §5, §11): 2 (folders inside it too) while Sync the Sill Folder with
         // Devices is on (or a test host's SILL_TEST_SYNC_DIR; 1 with SILL_TEST_SYNC_FLAT), 0 while off, nothing without an
         // identity; none while locked or off console (LockPolicy.list).
@@ -8815,12 +8846,14 @@ package final class StreamCoordinator {
         c.gives = c.share && filesGives
         c.folder = filesTestFolder ?? Self.filesFolder(target)
         c.place = filesTestFolder == nil && target.filesFolder == nil ? FilesCopy.defaultPlace : c.folder.lastPathComponent
+        c.clipboard = c.share && clipboard.enabled
+        if let filesTestFolder { c.clipFolder = filesTestFolder.appendingPathComponent(".Clipboard", isDirectory: true) }
         c.mac = macName
         c.sync = filesIdentity && syncOn
         c.syncPlaces = syncTestFolder.map(FolderSync.Places.test) ?? .standard
         for (id, connection) in connections {
             c.peers[id] = FileHub.Peer(name: deviceName(connection), paired: sessionPaired(id), takesFiles: filesTakers.contains(id),
-                                       away: routes[id]?.isRemote == true, linkBehind: linkReports[id] != nil,
+                                       takesCopied: copyTakers.contains(id), away: routes[id]?.isRemote == true, linkBehind: linkReports[id] != nil,
                                        takesSync: syncTakers.contains(id), takesFolders: syncFolderTakers.contains(id) && !syncTestFlat,
                                        key: FolderSync.key(fingerprint: routes[id]?.fingerprint))
         }
@@ -9020,6 +9053,23 @@ package final class StreamCoordinator {
                 self.status.update { $0.fileActivity.removeAll { $0 == entry } }
             }
         }
+    }
+
+    /// A device's files into what is under `point` of its picture (FileDrop); devices' input waits until it is over.
+    private func dropFiles(_ urls: [URL], at point: FileTransfer.Point) async -> FileDrop.Outcome {
+        guard let rect = currentSourceRect() else { return .refused(.nothingStreams) }
+        let place = InputLanding.point(x: point.x, y: point.y, in: rect, displayScale: nil)
+        guard !synthetic else {
+            print("Test drop: would drop \(urls.count) files at \(Int(place.x)), \(Int(place.y))")
+            return .refused(.dryRun)
+        }
+        guard !lockReading.locked, AXIsProcessTrusted() else { return .refused(.noAccessibility) }
+        guard injector.buttonsFree, CFAbsoluteTimeGetCurrent() >= holdUntil else { return .refused(.buttonHeld) }
+        holdUntil = CFAbsoluteTimeGetCurrent() + 4
+        let outcome = await fileDrop.drop(urls, at: place) { [injector] in injector.dropPointer($0, at: $1) }
+        releaseHeldInput()
+        print("Files: \(urls.count) from a device \(outcome)")
+        return outcome
     }
 
     /// A device's hello takes files from the Mac: FileHub may offer it files. TEST ONLY (SILL_TEST_FILES_OFFER, a test

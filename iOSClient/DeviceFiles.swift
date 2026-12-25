@@ -363,7 +363,7 @@ final class DeviceFiles: @unchecked Sendable {
                 perform(o.sender.done(t), o)
             case .cancel?:
                 perform(o.sender.peerCancelled(t.reason), o, message: t.message)
-            case .offer?, .end?, .pick?, .picking?, .syncList?, .syncPlan?, .syncAsk?:
+            case .offer?, .end?, .pick?, .picking?, .syncList?, .syncPlan?, .syncAsk?, .copied?, .takeCopied?:
                 break   // the Mac's own transfers and the Sill Folder's words, above; a pick or a listing never comes from the Mac
             case nil:
                 break   // an op this build does not know

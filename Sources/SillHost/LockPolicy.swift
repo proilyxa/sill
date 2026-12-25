@@ -598,6 +598,7 @@ enum LockPolicy {
         l.desktopVirtual = nil
         l.desktopReturns = nil
         l.files = nil
+        l.fileClipboard = nil
         l.sync = nil
         l.gamepads = nil
         l.appDates = nil

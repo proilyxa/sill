@@ -413,6 +413,11 @@ final class InputInjector {
         if post(event) { Stats.shared.bump(pen == nil ? "in.pointer" : "in.pen") }
     }
 
+    /// One of Sill's own mouse events, for a device's files dropped here (FileDrop).
+    func dropPointer(_ action: PointerAction, at location: CGPoint) { pointer(action, at: location) }
+    /// No button is down: a drop would end a device's drag.
+    var buttonsFree: Bool { !left.isDown && !right.isDown && !penButton.isDown }
+
     // MARK: Apple Pencil
 
     /// The Pencil as a tablet pen (docs/pencil-pressure-plan.md §4): what is in range, whose tip is

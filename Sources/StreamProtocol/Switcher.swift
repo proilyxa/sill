@@ -237,6 +237,9 @@ public struct WindowList: Codable {
     /// another user is on its screen (LockPolicy.list, as `clipboard`). An Int, as `clipboard`: #66's and
     /// #189's `fileDrop: Bool?` is not used. Set after the initializer, as `keyRepeat`.
     public var files: Int?
+    /// 1 (`FilePolicy.fileClipboard`): copied files cross with the clipboard (this fork). Left out while either switch is off
+    /// (Share clipboard, Share files), and while the Mac is locked. Set after the initializer, as `files`.
+    public var fileClipboard: Int?
     /// Whether this host brings a window to the Desktop a device shows (kind 54, `BringToDesktop`; DesktopPick): 1
     /// (`DesktopPick.generation`) takes kind 54, and a launch (kind 7) from a device whose hello says `desktopPick` 1 is a
     /// plain pick, never Open Apps on the Virtual Desktop. In every list, a locked Mac's too (kind 54 is refused while

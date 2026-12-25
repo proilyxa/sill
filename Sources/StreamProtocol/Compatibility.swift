@@ -134,6 +134,9 @@ public struct Hello: Codable, Sendable, Equatable {
     /// host offers it the files its person sends and answers its pick. Nil from every device before: a host
     /// sends it neither kind.
     public var files: Int?
+    /// 1 from a device that takes word of files copied on the Mac (`FileOp.copied`) and asks for them (`takeCopied`). Nil from
+    /// every other: a host sends it neither. Set after the initializer.
+    public var fileClipboard: Int?
     /// The name this device's person gave it in Sill (NameRules.own: "Kitchen iPad"), sent only on a session
     /// pinned to a saved Mac's key and left out otherwise (docs/names-plan.md, "The wire"). A host shows it
     /// only for a key on its trust list, cleaned; `device` stays the model description. Nil from every device

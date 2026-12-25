@@ -64,6 +64,10 @@ final class HostClipboard {
     var isLocked: () -> Bool = { false }
     private var paused: Bool { locked || isLocked() }
 
+    /// Files were copied on the Mac: tells the devices that take word of them (FileHub.copied) and returns those, which are
+    /// not sent the names as text (this fork).
+    var onFiles: (([URL], [NWConnection]) -> Set<ObjectIdentifier>)?
+
     private let server: StreamServer
     /// The pasteboard, on its own queue: `NSPasteboard.general`, or a synthetic host's own.
     private let board: Board
@@ -202,6 +206,14 @@ final class HostClipboard {
         if on { stopLooking() } else if !subscribers.isEmpty { startLooking() }
     }
 
+    /// A device's files become the pasteboard's; false while the clipboard is off or the Mac locked.
+    func setFiles(_ urls: [URL]) -> Bool {
+        guard enabled, !paused, !urls.isEmpty else { return false }
+        board.write(files: urls)
+        copies += 1
+        return true
+    }
+
     // MARK: A device's message
 
     /// A kind 32 from `connection` (decoded once by the coordinator, nil when it did not decode), named
@@ -327,10 +339,12 @@ final class HostClipboard {
         if let line = ClipboardPolicy.accessLine(was: reportedAccess, now: looked.access) { print(line) }
         reportedAccess = looked.access
         guard let (count, decision) = looked.change else { return }
+        var told = Set<ObjectIdentifier>()
+        if !looked.files.isEmpty { told = onFiles?(looked.files, order.compactMap { subscribers[$0]?.connection }) ?? [] }
         switch decision {
         case .send(let payload):
             copies += 1
-            let to = order.compactMap { subscribers[$0]?.connection }
+            let to = order.filter { !told.contains($0) }.compactMap { subscribers[$0]?.connection }
             if testLog { print("Test clipboard: change \(count) sent to \(to.count) device\(to.count == 1 ? "" : "s") (\(payload.count) bytes of JSON).") }
             send(payload: payload, to: to)
         case .sendImage(let image):
@@ -397,6 +411,8 @@ final class HostClipboard {
         struct Look {
             let access: ClipboardPolicy.MacAccess
             let change: (count: Int, decision: ClipboardPolicy.HostDecision)?
+            /// The files of a copy of files made on this Mac.
+            var files: [URL] = []
         }
 
         /// `name`: a pasteboard of a synthetic host's own; nil, the Mac's.
@@ -456,7 +472,11 @@ final class HostClipboard {
                                                        ownMarker: { self.board.string(forType: own) },
                                                        text: { self.board.string(forType: .string) },
                                                        image: images ? { self.image() } : nil)
-            return Look(access: access, change: (count, decision))
+            // Copied files, but for this host's own write and another device's copy (as hostDecides).
+            let mine = decision == .skip(.own) || decision == .skip(.remote)
+            let files = mine || !types.contains(ClipboardPolicy.fileURLType) ? [] :
+                (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+            return Look(access: access, change: (count, decision), files: files)
         }
 
         /// The pasteboard's image as it holds it: its PNG, else its JPEG, its HEIC, its TIFF. Read here,
@@ -489,14 +509,22 @@ final class HostClipboard {
             write { $0.setString(text, forType: .string) }
         }
 
-        private func write(_ fill: (NSPasteboardItem) -> Void) {
+        /// A device's files, as Finder copies them.
+        func write(files: [URL]) {
+            write(files.map { url in { $0.setString(url.absoluteString, forType: .fileURL) } })
+        }
+
+        private func write(_ fill: @escaping (NSPasteboardItem) -> Void) { write([fill]) }
+        private func write(_ fills: [(NSPasteboardItem) -> Void]) {
             MainWork.began("a device's clipboard")
             queue.sync {
                 let prepared = self.board.prepareForNewContents(with: .currentHostOnly)
-                let item = NSPasteboardItem()
-                fill(item)
-                item.setString(self.launchID, forType: NSPasteboard.PasteboardType(ClipboardPolicy.ownType))
-                self.board.writeObjects([item])
+                self.board.writeObjects(fills.map { fill in
+                    let item = NSPasteboardItem()
+                    fill(item)
+                    item.setString(self.launchID, forType: NSPasteboard.PasteboardType(ClipboardPolicy.ownType))
+                    return item
+                })
                 // The count after it: read back while macOS allows reads, as the looks do; else the one
                 // the write began with, which the write itself does not move.
                 let count = self.lastAccess.map(ClipboardPolicy.hostLooks) == false ? prepared : self.board.changeCount
