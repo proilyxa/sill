@@ -795,6 +795,11 @@ final class StreamServer {
             + "\(c["internet", default: 0]) from the internet): only this Mac's own networks reach it."
     }
 
+    /// This fork: `defaults write me.saffer.sill.mac Sill.homeDoorIPv4 -bool YES` makes the home door listen on IPv4
+    /// alone, for a macOS VM. On its virtio network card what a listener for both sends leaves at 18 MB/s, whatever the
+    /// device's address; an IPv4 one's at 104. Off by default: Direct Wireless and a cable are IPv6.
+    private static let homeDoorIPv4 = UserDefaults.standard.bool(forKey: "Sill.homeDoorIPv4")
+
     /// A listener with Sill's TCP options and service class, peer-to-peer or not, on `port` when
     /// given (a replacement keeps the port that test clients and resolved devices know), speaking
     /// TLS when `tls` is given (a TLS home door: the Door's options with its verify block), plain
@@ -820,6 +825,7 @@ final class StreamServer {
             params.serviceClass = .interactiveVideo   // WMM video class on Wi-Fi: shorter queues, higher priority
             params.includePeerToPeer = peerToPeer     // Direct Wireless Connection only (see the MARK above)
         }
+        if homeDoorIPv4, let ip = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
         if loopback { Self.bindToLoopback(params, port: port); return try NWListener(using: params) }
         if let port { return try NWListener(using: params, on: port) }
         return try NWListener(using: params)
