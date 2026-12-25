@@ -472,8 +472,8 @@ final class HostClipboard {
                                                        ownMarker: { self.board.string(forType: own) },
                                                        text: { self.board.string(forType: .string) },
                                                        image: images ? { self.image() } : nil)
-            // Copied files, but for this host's own write, another device's copy and what is marked as a secret (as hostDecides).
-            let kept = decision == .skip(.own) || decision == .skip(.remote) || decision == .skip(.concealed)
+            // Copied files, but for this host's own write, another device's copy (as hostDecides) and what is marked as a secret.
+            let kept = decision == .skip(.own) || decision == .skip(.remote) || types.contains(ClipboardPolicy.concealedType)
             let files = kept || !types.contains(ClipboardPolicy.fileURLType) ? [] :
                 (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
             return Look(access: access, change: (count, decision), files: files)
