@@ -777,7 +777,12 @@ do {
     // Copied on the Mac: told by name and size, sent only when asked.
     let source = scratch.appendingPathComponent("copied.bin")
     try! big.write(to: source)
-    r.hub.copied([source], to: [mac, old]); r.flush()
+    func copy(_ urls: [URL], to c: [NWConnection]) {
+        let before = r.sent.filter { $0.knownOp == .copied }.count
+        r.hub.copied(urls, to: c)
+        for _ in 0..<200 where r.sent.filter({ $0.knownOp == .copied }).count == before { usleep(10_000) }
+    }
+    copy([source], to: [mac, old])
     let told = r.box.all.filter { $0.0.knownOp == .copied }
     check(told.count == 1 && told[0].1 == ObjectIdentifier(mac) && told[0].0.files?.first?.size == UInt64(big.count) && told[0].0.files?.first?.type == nil,
           "only the device that takes copies is told")
@@ -791,8 +796,13 @@ do {
     // A folder is named as one: its size is not known until it is a .zip.
     let folder = scratch.appendingPathComponent("copied folder", isDirectory: true)
     try! fm.createDirectory(at: folder, withIntermediateDirectories: true)
-    r.hub.copied([folder], to: [mac]); r.flush()
-    check(r.last(.copied)?.files?.first?.type == "public.folder", "a folder says so")
+    copy([folder], to: [mac])
+    check(r.last(.copied)?.files?.first.map { $0.type == "public.folder" && $0.size == 0 } == true, "a folder says so; an empty one has no size")
+    try! fm.createDirectory(at: folder.appendingPathComponent("in"), withIntermediateDirectories: true)
+    try! words.write(to: folder.appendingPathComponent("in/a")); try! words.write(to: folder.appendingPathComponent(".b"))
+    copy([folder], to: [mac])
+    check(r.last(.copied)?.files?.first?.size == UInt64(2 * words.count), "a folder's size is all its files'")
+    check(FileItems.folderSize(folder, until: 0) == nil, "one that takes too long has none")
     // The clipboard off: neither way, and what was told is forgotten.
     let last = r.last(.copied)!.transfer!
     ctx.clipboard = false

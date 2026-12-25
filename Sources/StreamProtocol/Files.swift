@@ -257,7 +257,8 @@ public struct FileTransfer: Codable, Hashable, Sendable {
     public static func pick(transfer: UInt32) -> FileTransfer {
         FileTransfer(op: FileOp.pick.rawValue, transfer: transfer)
     }
-    /// Files copied on the Mac: which copy, and each file's name and size (a folder's size 0: it goes as a .zip).
+    /// Files copied on the Mac: which copy, and each file's name and size (a folder: type
+    /// `public.folder`, all its files' bytes, 0 when they were not added up; it goes as a .zip).
     public static func copied(transfer: UInt32, files: [File]) -> FileTransfer {
         FileTransfer(op: FileOp.copied.rawValue, transfer: transfer, files: files)
     }

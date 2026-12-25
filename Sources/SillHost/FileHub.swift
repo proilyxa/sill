@@ -184,6 +184,7 @@ final class FileHub: @unchecked Sendable {
     /// with the app that took a drop, or why it did not happen. The device's `done` goes then. On `sill.files`.
     var onKept: ((ObjectIdentifier, Wish, [URL], @escaping @Sendable (_ into: String?, _ refused: String?) -> Void) -> Void)?
     /// The files last copied on the Mac, as each device was told of them.
+    private var copyCount = 0
     private var copies: [ObjectIdentifier: (transfer: UInt32, urls: [URL])] = [:]
     /// Each transfer as Sill's menu shows it (FilesMenu.Transfer), by its session, at each change: offered, accepted,
     /// a whole percent more, done, stopped, or the Mac's files not offered and why. On `sill.files`.
@@ -212,7 +213,7 @@ final class FileHub: @unchecked Sendable {
     }
 
     /// The monotonic clock every rule here compares.
-    private static func clock() -> Double { ProcessInfo.processInfo.systemUptime }
+    fileprivate static func clock() -> Double { ProcessInfo.processInfo.systemUptime }
 
     // MARK: From the main actor
 
@@ -337,19 +338,33 @@ final class FileHub: @unchecked Sendable {
     func copied(_ urls: [URL], to connections: [NWConnection]) {
         queue.async { [self] in
             guard context.clipboard, !lockedNow, !urls.isEmpty, urls.count <= FilePolicy.maxFiles else { return }
-            let files = urls.enumerated().map { n, url in
-                FileTransfer.File(id: UInt32(n), name: FileNames.clean(url.lastPathComponent),
-                                  size: (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map { UInt64(max(0, $0)) } ?? 0,
-                                  type: FileItems.kind(url) == .file ? nil : "public.folder")
+            copyCount += 1
+            let copy = copyCount
+            // Beside the queue: a large folder takes a while to add up, and transfers go on meanwhile.
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                let until = Self.clock() + 1
+                let files = urls.enumerated().map { n, url in
+                    let file = FileItems.kind(url) == .file
+                    return FileTransfer.File(id: UInt32(n), name: FileNames.clean(url.lastPathComponent),
+                                             size: file ? FileItems.size(url) : FileItems.folderSize(url, until: until) ?? 0,
+                                             type: file ? nil : "public.folder")
+                }
+                queue.async { [self] in
+                    // A newer copy, or the clipboard turned off or the Mac locked meanwhile: nobody is told of this one.
+                    if copy == copyCount, context.clipboard, !lockedNow { tell(files, of: urls, to: connections) }
+                }
             }
-            for c in connections {
-                let id = ObjectIdentifier(c)
-                guard let peer = context.peers[id], peer.paired, peer.takesCopied else { continue }
-                let transfer = UInt32.random(in: 1 ... .max)
-                copies[id] = (transfer, urls)
-                sendMessage(.copied(transfer: transfer, files: files), c)
-                if testLog { print("Test files: told \(name(id)) of \(urls.count) copied files") }
-            }
+        }
+    }
+
+    private func tell(_ files: [FileTransfer.File], of urls: [URL], to connections: [NWConnection]) {
+        for c in connections {
+            let id = ObjectIdentifier(c)
+            guard let peer = context.peers[id], peer.paired, peer.takesCopied else { continue }
+            let transfer = UInt32.random(in: 1 ... .max)
+            copies[id] = (transfer, urls)
+            sendMessage(.copied(transfer: transfer, files: files), c)
+            if testLog { print("Test files: told \(name(id)) of \(urls.count) copied files") }
         }
     }
 
@@ -1096,6 +1111,22 @@ package enum FileItems {
         if v.isPackage == true { return .package }
         if v.isDirectory == true { return .folder }
         return .other
+    }
+
+    static func size(_ url: URL) -> UInt64 {
+        (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map { UInt64(max(0, $0)) } ?? 0
+    }
+
+    /// The bytes of the files in a folder; nil when `until` (FileHub's clock) came first or something in it can't be read.
+    static func folderSize(_ url: URL, until: Double) -> UInt64? {
+        var unread = false, total: UInt64 = 0
+        guard let all = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey], errorHandler: { _, _ in unread = true; return false })
+        else { return nil }
+        for case let file as URL in all {
+            if FileHub.clock() > until { return nil }
+            total += size(file)
+        }
+        return unread ? nil : total
     }
 
     /// The folder the .zip files are made in: Sill's own under the temporary folder, one folder a package.
